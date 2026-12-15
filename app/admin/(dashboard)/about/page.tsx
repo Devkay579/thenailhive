@@ -20,7 +20,7 @@ export default async function AdminAboutPage() {
           <p className="text-sm text-ink-700">Everything on the public About page: the story, the photos and your values.</p>
         </div>
         <Link href="/about" target="_blank" className="text-sm font-medium text-wine-900 hover:underline">
-          View live page &nearr;
+          View live page ↗
         </Link>
       </div>
 

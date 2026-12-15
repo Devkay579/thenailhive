@@ -136,7 +136,7 @@ export function AdminSidebar({ badges }: { badges?: NavBadges }) {
           target="_blank"
           className="block px-3 text-xs text-cream-100/50 transition-colors hover:text-blush-300"
         >
-          View live site &nearr;
+          View live site ↗
         </Link>
         <InstallAppButton />
         <LogOut />
