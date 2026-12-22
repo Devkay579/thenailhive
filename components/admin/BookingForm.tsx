@@ -16,9 +16,29 @@ export type BookingFormInitial = {
   date: string;
   startTime: string;
   notes: string;
+  /** Edit only: who this service is for, when it's part of a group visit. */
+  guestName: string;
 };
 
 type Slot = { start: string; end: string };
+
+/** One service on the form. guestName "" = the client themself. */
+type FormItem = {
+  key: string;
+  guestName: string;
+  serviceId: string;
+  priceId: string;
+  followupId: string;
+  addonIds: string[];
+};
+
+const MAX_ITEMS = 8;
+
+let keyCounter = 0;
+function newItem(partial: Partial<FormItem> = {}): FormItem {
+  keyCounter += 1;
+  return { key: `f-${keyCounter}`, guestName: "", serviceId: "", priceId: "", followupId: "", addonIds: [], ...partial };
+}
 
 function addMinutes(time: string, minutes: number) {
   const [h, m] = time.split(":").map(Number);
@@ -39,6 +59,8 @@ export function BookingForm({
   addons,
   depositPercent,
   paidDepositNgn = null,
+  inGroup = false,
+  clientName = "",
   initial,
 }: {
   mode: "create" | "edit";
@@ -48,6 +70,10 @@ export function BookingForm({
   depositPercent: number;
   /** Edit only: a deposit already received stays fixed when the total changes. */
   paidDepositNgn?: number | null;
+  /** Edit only: this service is part of a multi-service visit. */
+  inGroup?: boolean;
+  /** Edit only: the booker, shown when the guest name is blank. */
+  clientName?: string;
   initial?: Partial<BookingFormInitial>;
 }) {
   const router = useRouter();
@@ -59,15 +85,19 @@ export function BookingForm({
     return map;
   }, [services]);
 
-  const initialService = initial?.servicePriceId ? priceIndex.get(initial.servicePriceId)?.service : undefined;
-
-  const [serviceId, setServiceId] = useState(initialService?.id ?? "");
-  const [priceId, setPriceId] = useState(initial?.servicePriceId ?? "");
-  const [followupId, setFollowupId] = useState(initial?.followupServicePriceId ?? "");
-  const [addonIds, setAddonIds] = useState<string[]>(initial?.addonIds ?? []);
+  const [items, setItems] = useState<FormItem[]>(() => [
+    newItem({
+      serviceId: initial?.servicePriceId ? (priceIndex.get(initial.servicePriceId)?.service.id ?? "") : "",
+      priceId: initial?.servicePriceId ?? "",
+      followupId: initial?.followupServicePriceId ?? "",
+      addonIds: initial?.addonIds ?? [],
+      guestName: initial?.guestName ?? "",
+    }),
+  ]);
   const [date, setDate] = useState(initial?.date ?? "");
   const [time, setTime] = useState(initial?.startTime ?? "");
   const [notes, setNotes] = useState(initial?.notes ?? "");
+  const [moveVisit, setMoveVisit] = useState(true);
 
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
@@ -78,30 +108,32 @@ export function BookingForm({
 
   const [slotResult, setSlotResult] = useState<{ query: string; slots: Slot[] } | null>(null);
 
-  const service = services.find((s) => s.id === serviceId);
-  const isRemoval = service?.slug === "removal";
-  const main = priceId ? priceIndex.get(priceId) : undefined;
-  const followup = isRemoval && followupId ? priceIndex.get(followupId) : undefined;
-  const selectedAddons = addons.filter((a) => addonIds.includes(a.id));
-
-  const subtotal =
-    (main?.price.priceNgn ?? 0) +
-    (followup?.price.priceNgn ?? 0) +
-    selectedAddons.reduce((sum, a) => sum + a.priceNgn, 0);
-  const duration = (main?.price.durationMinutes ?? 0) + (followup?.price.durationMinutes ?? 0);
-  const deposit = paidDepositNgn ?? Math.round((subtotal * depositPercent) / 100);
+  // Price, length and timing of each service, back-to-back from the start time.
+  const lines = items.map((item) => {
+    const service = services.find((s) => s.id === item.serviceId);
+    const main = item.priceId ? priceIndex.get(item.priceId) : undefined;
+    const followup = service?.slug === "removal" && item.followupId ? priceIndex.get(item.followupId) : undefined;
+    const selectedAddons = addons.filter((a) => item.addonIds.includes(a.id));
+    const subtotal =
+      (main?.price.priceNgn ?? 0) + (followup?.price.priceNgn ?? 0) + selectedAddons.reduce((sum, a) => sum + a.priceNgn, 0);
+    const duration = (main?.price.durationMinutes ?? 0) + (followup?.price.durationMinutes ?? 0);
+    return { item, service, main, followup, selectedAddons, subtotal, duration };
+  });
+  const subtotal = lines.reduce((sum, l) => sum + l.subtotal, 0);
+  const duration = lines.reduce((sum, l) => sum + l.duration, 0);
+  // Rounded per service, as each booking row stores it.
+  const deposit = paidDepositNgn ?? lines.reduce((sum, l) => sum + Math.round((l.subtotal * depositPercent) / 100), 0);
   const balance = Math.max(0, subtotal - deposit);
+  const multi = items.length > 1;
 
   // Suggest the slots a customer would see that day -- a hint only, the
   // admin can still type any time (e.g. squeezing someone in after hours).
   // Results are keyed by query so stale ones are ignored, not cleared.
+  const tierIds = lines.flatMap((l) => [l.main?.price.id, l.followup?.price.id].filter(Boolean) as string[]);
+  const allChosen = lines.every((l) => l.main);
   const slotQuery =
-    date && priceId
-      ? new URLSearchParams({
-          date,
-          servicePriceId: priceId,
-          ...(followup ? { nextServicePriceId: followup.price.id } : {}),
-        }).toString()
+    date && tierIds.length && allChosen
+      ? new URLSearchParams({ date, priceIds: tierIds.join(","), ...(multi ? { fit: "1" } : {}) }).toString()
       : null;
   const slots = slotResult && slotResult.query === slotQuery ? slotResult.slots : null;
 
@@ -119,37 +151,30 @@ export function BookingForm({
     };
   }, [slotQuery]);
 
-  function chooseService(id: string) {
-    setServiceId(id);
-    const next = services.find((s) => s.id === id);
-    // Single-tier services (BIAB, Removal...) have nothing to choose.
-    setPriceId(next?.prices.length === 1 ? next.prices[0].id : "");
-    setFollowupId("");
-  }
-
-  function toggleAddon(id: string) {
-    setAddonIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]));
+  function updateItem(key: string, patch: Partial<FormItem>) {
+    setItems((list) => list.map((i) => (i.key === key ? { ...i, ...patch } : i)));
   }
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!priceId) {
-      toast.error("Please choose a service and length.");
+    if (!allChosen) {
+      toast.error(multi ? "Choose a service and length for every line." : "Please choose a service and length.");
       return;
     }
-    const appointment = {
-      servicePriceId: priceId,
-      followupServicePriceId: followup ? followup.price.id : null,
-      addonIds,
-      date,
-      startTime: time,
-      notes,
-    };
+    const payload = lines.map((l) => ({
+      servicePriceId: l.main!.price.id,
+      followupServicePriceId: l.followup ? l.followup.price.id : null,
+      addonIds: l.item.addonIds,
+      guestName: l.item.guestName.trim() || null,
+    }));
 
     startTransition(async () => {
       if (mode === "create") {
         const result = await createAdminBooking({
-          ...appointment,
+          items: payload,
+          date,
+          startTime: time,
+          notes,
           name,
           phone,
           email,
@@ -161,10 +186,10 @@ export function BookingForm({
           toast.error(result.message);
           return;
         }
-        toast.success("Booking created.");
+        toast.success(multi ? `Visit with ${items.length} services created.` : "Booking created.");
         router.push(`/admin/bookings/${result.bookingId}`);
       } else {
-        const result = await updateAdminBooking(bookingId!, appointment);
+        const result = await updateAdminBooking(bookingId!, { ...payload[0], date, startTime: time, notes, moveVisit });
         if (!result.ok) {
           toast.error(result.message);
           return;
@@ -176,7 +201,11 @@ export function BookingForm({
     });
   }
 
-  const otherServices = services.filter((s) => s.slug !== "removal");
+  // Start time of each line (back-to-back), once a start time is set.
+  const starts = lines.reduce<string[]>((acc, l, i) => {
+    acc.push(i === 0 ? time : acc[i - 1] && lines[i - 1].duration ? addMinutes(acc[i - 1], lines[i - 1].duration) : "");
+    return acc;
+  }, []);
 
   return (
     <form onSubmit={handleSubmit} className="grid gap-6 lg:grid-cols-[1fr_320px] lg:items-start">
@@ -184,7 +213,8 @@ export function BookingForm({
         {mode === "create" ? (
           <AdminCard title="Client">
             <p className="-mt-2 mb-4 text-xs text-ink-700">
-              A returning client is matched by phone number, so their history stays in one place.
+              The person booking (and paying). A returning client is matched by phone number, so their history stays in
+              one place.
             </p>
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Name" htmlFor="bf-name">
@@ -217,93 +247,51 @@ export function BookingForm({
           </AdminCard>
         ) : null}
 
-        <AdminCard title="Service">
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Service" htmlFor="bf-service">
-              <select id="bf-service" required value={serviceId} onChange={(e) => chooseService(e.target.value)} className={inputClass}>
-                <option value="" disabled>
-                  Choose a service
-                </option>
-                {services.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            {service && service.prices.length > 1 ? (
-              <Field label="Length / option" htmlFor="bf-price">
-                <select id="bf-price" required value={priceId} onChange={(e) => setPriceId(e.target.value)} className={inputClass}>
-                  <option value="" disabled>
-                    Choose one
-                  </option>
-                  {service.prices.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.lengthLabel} · {formatNaira(p.priceNgn)}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-            ) : null}
-            {isRemoval ? (
-              <Field label="New set after removal (optional)" htmlFor="bf-followup">
-                <select id="bf-followup" value={followupId} onChange={(e) => setFollowupId(e.target.value)} className={inputClass}>
-                  <option value="">Removal only</option>
-                  {otherServices.map((s) => (
-                    <optgroup key={s.id} label={s.name}>
-                      {s.prices.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {s.name} · {p.lengthLabel} · {formatNaira(p.priceNgn)}
-                        </option>
-                      ))}
-                    </optgroup>
-                  ))}
-                </select>
-              </Field>
-            ) : null}
-          </div>
-
-          {addons.length > 0 ? (
-            <fieldset className="mt-6">
-              <legend className={labelClass}>Extras</legend>
-              <div className="mt-2 grid gap-2 sm:grid-cols-2">
-                {addons.map((a) => {
-                  const checked = addonIds.includes(a.id);
-                  return (
-                    <label
-                      key={a.id}
-                      className={cn(
-                        "flex cursor-pointer items-center justify-between gap-3 rounded-xl border px-3 py-2 text-sm transition-colors",
-                        checked ? "border-wine-700 bg-blush-100/60" : "border-ink-950/10 hover:border-blush-300",
-                      )}
-                    >
-                      <span className="flex items-center gap-2">
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() => toggleAddon(a.id)}
-                          className="h-4 w-4 accent-wine-900"
-                        />
-                        {a.name}
-                      </span>
-                      <span className="shrink-0 text-ink-700">
-                        {formatNaira(a.priceNgn)}
-                        {a.suffix ? ` ${a.suffix}` : ""}
-                      </span>
-                    </label>
-                  );
-                })}
+        {lines.map((line, index) => (
+          <AdminCard
+            key={line.item.key}
+            title={multi ? `Service ${index + 1}` : "Service"}
+          >
+            {multi && mode === "create" ? (
+              <div className="-mt-2 mb-4 flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setItems((list) => list.filter((i) => i.key !== line.item.key))}
+                  className="text-xs font-medium text-wine-700 hover:underline"
+                >
+                  Remove this service
+                </button>
               </div>
-            </fieldset>
-          ) : null}
-        </AdminCard>
+            ) : null}
+            <ServiceEditor
+              idPrefix={`bf-${index}`}
+              item={line.item}
+              services={services}
+              addons={addons}
+              showGuest={mode === "create" || inGroup}
+              guestPlaceholder={mode === "create" ? name || "The client" : clientName || "The client"}
+              onChange={(patch) => updateItem(line.item.key, patch)}
+            />
+          </AdminCard>
+        ))}
+
+        {mode === "create" && items.length < MAX_ITEMS ? (
+          <button
+            type="button"
+            onClick={() => setItems((list) => [...list, newItem()])}
+            className="flex w-full items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-wine-900/30 px-4 py-4 text-sm font-semibold text-wine-900 transition-colors hover:border-wine-900 hover:bg-blush-100/40"
+          >
+            + Add another service
+            <span className="font-normal text-ink-700">(toes too, or someone they&apos;re bringing)</span>
+          </button>
+        ) : null}
 
         <AdminCard title="When">
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Date" htmlFor="bf-date">
               <input id="bf-date" type="date" required value={date} onChange={(e) => setDate(e.target.value)} className={inputClass} />
             </Field>
-            <Field label="Start time" htmlFor="bf-time">
+            <Field label={multi ? "Start time (first service)" : "Start time"} htmlFor="bf-time">
               <input
                 id="bf-time"
                 type="time"
@@ -315,11 +303,32 @@ export function BookingForm({
               />
             </Field>
           </div>
+          {multi ? (
+            <p className="mt-3 text-xs text-ink-700">The services run back-to-back, in the order above.</p>
+          ) : null}
+          {mode === "edit" && inGroup ? (
+            <label className="mt-4 flex items-start gap-2 text-sm text-ink-950">
+              <input
+                type="checkbox"
+                checked={moveVisit}
+                onChange={(e) => setMoveVisit(e.target.checked)}
+                className="mt-0.5 h-4 w-4 accent-wine-900"
+              />
+              <span>
+                Move the rest of the visit too
+                <span className="block text-xs text-ink-700">
+                  If the date or time changes, the other services shift by the same amount so they stay back-to-back.
+                </span>
+              </span>
+            </label>
+          ) : null}
           {slots ? (
             <div className="mt-4">
               <p className="text-xs text-ink-700">
                 {slots.length
-                  ? "Open slots that day (tap to use, or type any time above):"
+                  ? multi
+                    ? "Start times where the whole visit fits (tap to use, or type any time above):"
+                    : "Open slots that day (tap to use, or type any time above):"
                   : "No open slots inside business hours that day. You can still enter a time above."}
               </p>
               {slots.length ? (
@@ -413,13 +422,29 @@ export function BookingForm({
       <div className="lg:sticky lg:top-6">
         <AdminCard title="Summary">
           <dl className="space-y-2 text-sm">
-            <SummaryRow label="Service" value={main ? `${main.service.name} · ${main.price.lengthLabel}` : "—"} />
-            {followup ? (
-              <SummaryRow label="Then" value={`${followup.service.name} · ${followup.price.lengthLabel}`} />
-            ) : null}
-            {selectedAddons.length ? <SummaryRow label="Extras" value={selectedAddons.map((a) => a.name).join(", ")} /> : null}
+            {lines.map((l, index) => {
+              const start = starts[index];
+              const who = l.item.guestName.trim() || (mode === "create" ? name.trim() : clientName) || "Client";
+              return (
+                <div key={l.item.key} className={cn(index > 0 && "border-t border-ink-950/[0.07] pt-2")}>
+                  <SummaryRow
+                    label={multi || l.item.guestName.trim() ? who : "Service"}
+                    value={l.main ? `${l.main.service.name} · ${l.main.price.lengthLabel}` : "—"}
+                  />
+                  {l.followup ? (
+                    <SummaryRow label="Then" value={`${l.followup.service.name} · ${l.followup.price.lengthLabel}`} />
+                  ) : null}
+                  {l.selectedAddons.length ? (
+                    <SummaryRow label="Extras" value={l.selectedAddons.map((a) => a.name).join(", ")} />
+                  ) : null}
+                  {multi && start && l.duration ? (
+                    <SummaryRow label="Time" value={`${start}–${addMinutes(start, l.duration)}`} />
+                  ) : null}
+                </div>
+              );
+            })}
             <SummaryRow
-              label="Time"
+              label={multi ? "Visit" : "Time"}
               value={date && time && duration ? `${date} · ${time}–${addMinutes(time, duration)}` : "—"}
             />
             <SummaryRow label="Length of visit" value={duration ? formatDuration(duration) : "—"} />
@@ -432,11 +457,156 @@ export function BookingForm({
             <SummaryRow label="Balance due" value={formatNaira(balance)} />
           </dl>
           <button type="submit" disabled={isPending} className={cn(primaryButtonClass, "mt-6 h-11 w-full")}>
-            {isPending ? "Saving…" : mode === "create" ? "Create booking" : "Save changes"}
+            {isPending ? "Saving…" : mode === "create" ? (multi ? `Create visit (${items.length} services)` : "Create booking") : "Save changes"}
           </button>
         </AdminCard>
       </div>
     </form>
+  );
+}
+
+/** Service, length, removal follow-up, extras and who it's for -- one service's fields. */
+function ServiceEditor({
+  idPrefix,
+  item,
+  services,
+  addons,
+  showGuest,
+  guestPlaceholder,
+  onChange,
+}: {
+  idPrefix: string;
+  item: FormItem;
+  services: BookingFormService[];
+  addons: BookingFormAddon[];
+  showGuest: boolean;
+  guestPlaceholder: string;
+  onChange: (patch: Partial<FormItem>) => void;
+}) {
+  const service = services.find((s) => s.id === item.serviceId);
+  const isRemoval = service?.slug === "removal";
+  const otherServices = services.filter((s) => s.slug !== "removal");
+
+  function chooseService(id: string) {
+    const next = services.find((s) => s.id === id);
+    // Single-tier services (BIAB, Removal...) have nothing to choose.
+    onChange({ serviceId: id, priceId: next?.prices.length === 1 ? next.prices[0].id : "", followupId: "" });
+  }
+
+  function toggleAddon(id: string) {
+    onChange({ addonIds: item.addonIds.includes(id) ? item.addonIds.filter((x) => x !== id) : [...item.addonIds, id] });
+  }
+
+  return (
+    <>
+      <div className="grid gap-4 sm:grid-cols-2">
+        {showGuest ? (
+          <Field label="For (leave blank for the client)" htmlFor={`${idPrefix}-guest`}>
+            <input
+              id={`${idPrefix}-guest`}
+              value={item.guestName}
+              maxLength={60}
+              onChange={(e) => onChange({ guestName: e.target.value })}
+              placeholder={guestPlaceholder}
+              className={inputClass}
+            />
+          </Field>
+        ) : null}
+        <Field label="Service" htmlFor={`${idPrefix}-service`}>
+          <select
+            id={`${idPrefix}-service`}
+            required
+            value={item.serviceId}
+            onChange={(e) => chooseService(e.target.value)}
+            className={inputClass}
+          >
+            <option value="" disabled>
+              Choose a service
+            </option>
+            {services.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+        </Field>
+        {service && service.prices.length > 1 ? (
+          <Field label="Length / option" htmlFor={`${idPrefix}-price`}>
+            <select
+              id={`${idPrefix}-price`}
+              required
+              value={item.priceId}
+              onChange={(e) => onChange({ priceId: e.target.value })}
+              className={inputClass}
+            >
+              <option value="" disabled>
+                Choose one
+              </option>
+              {service.prices.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.lengthLabel} · {formatNaira(p.priceNgn)}
+                </option>
+              ))}
+            </select>
+          </Field>
+        ) : null}
+        {isRemoval ? (
+          <Field label="New set after removal (optional)" htmlFor={`${idPrefix}-followup`}>
+            <select
+              id={`${idPrefix}-followup`}
+              value={item.followupId}
+              onChange={(e) => onChange({ followupId: e.target.value })}
+              className={inputClass}
+            >
+              <option value="">Removal only</option>
+              {otherServices.map((s) => (
+                <optgroup key={s.id} label={s.name}>
+                  {s.prices.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {s.name} · {p.lengthLabel} · {formatNaira(p.priceNgn)}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+          </Field>
+        ) : null}
+      </div>
+
+      {addons.length > 0 ? (
+        <fieldset className="mt-6">
+          <legend className={labelClass}>Extras</legend>
+          <div className="mt-2 grid gap-2 sm:grid-cols-2">
+            {addons.map((a) => {
+              const checked = item.addonIds.includes(a.id);
+              return (
+                <label
+                  key={a.id}
+                  className={cn(
+                    "flex cursor-pointer items-center justify-between gap-3 rounded-xl border px-3 py-2 text-sm transition-colors",
+                    checked ? "border-wine-700 bg-blush-100/60" : "border-ink-950/10 hover:border-blush-300",
+                  )}
+                >
+                  <span className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => toggleAddon(a.id)}
+                      className="h-4 w-4 accent-wine-900"
+                    />
+                    {a.name}
+                  </span>
+                  <span className="shrink-0 text-ink-700">
+                    {formatNaira(a.priceNgn)}
+                    {a.suffix ? ` ${a.suffix}` : ""}
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+        </fieldset>
+      ) : null}
+    </>
   );
 }
 

@@ -37,6 +37,7 @@ export function PaymentPanel({
   depositPaidAt,
   paymentMethod,
   paymentReference,
+  visit = null,
 }: {
   bookingId: string;
   subtotalNgn: number;
@@ -45,6 +46,9 @@ export function PaymentPanel({
   depositPaidAt: string | null;
   paymentMethod: PaymentMethod | null;
   paymentReference: string | null;
+  /** Multi-service visit: the figures shown are the whole visit's; this
+   * service's own share is listed underneath. */
+  visit?: { serviceCount: number; serviceSubtotalNgn: number; serviceDepositNgn: number } | null;
 }) {
   const router = useRouter();
   const [editing, setEditing] = useState(false);
@@ -66,8 +70,14 @@ export function PaymentPanel({
 
   return (
     <div className="space-y-5">
+      {visit ? (
+        <p className="-mb-2 text-xs text-ink-700">
+          Whole visit ({visit.serviceCount} services). One deposit covers them all; this service&apos;s share is{" "}
+          {formatNaira(visit.serviceSubtotalNgn)} (deposit {formatNaira(visit.serviceDepositNgn)}).
+        </p>
+      ) : null}
       <dl className="grid grid-cols-3 gap-3 text-sm">
-        <Figure label="Total" value={formatNaira(subtotalNgn)} />
+        <Figure label={visit ? "Visit total" : "Total"} value={formatNaira(subtotalNgn)} />
         <Figure label="Deposit" value={formatNaira(depositNgn)} tone={paid ? "paid" : "due"} />
         <Figure label="Balance at visit" value={formatNaira(balanceNgn)} />
       </dl>

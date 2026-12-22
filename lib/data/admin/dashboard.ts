@@ -120,9 +120,12 @@ export async function getDashboardData(): Promise<DashboardData> {
       .lte("booking_date", yearEnd),
     supabase
       .from("bookings")
-      .select("id, created_at, subtotal_ngn, status, client_id, service_id")
+      // "*" for the group columns; extra rows so a multi-service visit can be
+      // shown as one line and still leave 8 visits.
+      .select("*")
       .order("created_at", { ascending: false })
-      .limit(8),
+      .order("start_time")
+      .limit(40),
   ]);
 
   const todayBookings = todayBookingsRes.data ?? [];
@@ -130,7 +133,30 @@ export async function getDashboardData(): Promise<DashboardData> {
   const monthBookings = yearBookings.filter(
     (b) => b.booking_date >= monthStart && b.booking_date <= monthEnd,
   );
-  const recent = recentRes.data ?? [];
+  // One line per visit: the rows of a multi-service visit share a group id
+  // and are summed into its first row.
+  const recent: Array<{
+    id: string;
+    created_at: string;
+    subtotal_ngn: number;
+    status: string;
+    client_id: string;
+    service_id: string;
+    extraServices: number;
+  }> = [];
+  const visitIndex = new Map<string, number>();
+  for (const b of recentRes.data ?? []) {
+    const groupId: string | null = b.booking_group_id ?? null;
+    const at = groupId ? visitIndex.get(groupId) : undefined;
+    if (at !== undefined) {
+      recent[at].subtotal_ngn += b.subtotal_ngn;
+      recent[at].extraServices += 1;
+      continue;
+    }
+    if (recent.length >= 8) continue;
+    if (groupId) visitIndex.set(groupId, recent.length);
+    recent.push({ ...b, extraServices: 0 });
+  }
 
   const clientIds = Array.from(
     new Set([...todayBookings, ...yearBookings, ...recent].map((b) => b.client_id)),
@@ -182,7 +208,7 @@ export async function getDashboardData(): Promise<DashboardData> {
       id: b.id,
       createdAt: b.created_at,
       clientName: clientName.get(b.client_id) ?? "—",
-      serviceName: serviceName.get(b.service_id) ?? "—",
+      serviceName: `${serviceName.get(b.service_id) ?? "—"}${b.extraServices ? ` + ${b.extraServices} more` : ""}`,
       subtotalNgn: b.subtotal_ngn,
       status: b.status,
     })),

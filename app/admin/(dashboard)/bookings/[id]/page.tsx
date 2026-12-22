@@ -16,6 +16,8 @@ export default async function AdminBookingDetailPage({
   const { id } = await params;
   const booking = await getBookingDetail(id);
   if (!booking) notFound();
+  // A visit with several active services; null for a single booking.
+  const groupVisit = booking.visit && booking.visit.items.length > 1 ? booking.visit : null;
 
   return (
     <div className="space-y-6">
@@ -89,19 +91,36 @@ export default async function AdminBookingDetailPage({
       ) : null}
 
       <AdminCard title="Actions">
-        <BookingActions bookingId={booking.id} status={booking.status} />
+        <BookingActions bookingId={booking.id} status={booking.status} inGroup={Boolean(groupVisit)} />
       </AdminCard>
 
       <AdminCard title="Payment">
-        <PaymentPanel
-          bookingId={booking.id}
-          subtotalNgn={booking.subtotalNgn}
-          depositNgn={booking.depositNgn}
-          balanceNgn={booking.balanceNgn}
-          depositPaidAt={booking.depositPaidAt}
-          paymentMethod={booking.paymentMethod}
-          paymentReference={booking.paymentReference}
-        />
+        {groupVisit ? (
+          <PaymentPanel
+            bookingId={booking.id}
+            subtotalNgn={groupVisit.subtotalNgn}
+            depositNgn={groupVisit.depositNgn}
+            balanceNgn={groupVisit.balanceNgn}
+            depositPaidAt={booking.depositPaidAt}
+            paymentMethod={booking.paymentMethod}
+            paymentReference={booking.paymentReference}
+            visit={{
+              serviceCount: groupVisit.items.length,
+              serviceSubtotalNgn: booking.subtotalNgn,
+              serviceDepositNgn: booking.depositNgn,
+            }}
+          />
+        ) : (
+          <PaymentPanel
+            bookingId={booking.id}
+            subtotalNgn={booking.subtotalNgn}
+            depositNgn={booking.depositNgn}
+            balanceNgn={booking.balanceNgn}
+            depositPaidAt={booking.depositPaidAt}
+            paymentMethod={booking.paymentMethod}
+            paymentReference={booking.paymentReference}
+          />
+        )}
       </AdminCard>
 
       <div className="grid gap-6 lg:grid-cols-2">

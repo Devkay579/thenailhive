@@ -95,6 +95,10 @@ export type ClientDetail = {
     serviceName: string;
     subtotalNgn: number;
     status: string;
+    /** Who it was for, when it was a guest in a multi-service visit. */
+    guestName: string | null;
+    /** Shared by every service booked together in one visit. */
+    groupId: string | null;
   }[];
 };
 
@@ -105,9 +109,11 @@ export async function getClientDetail(id: string): Promise<ClientDetail | null> 
 
   const { data: bookings } = await supabase
     .from("bookings")
-    .select("id, booking_date, start_time, subtotal_ngn, status, service_id")
+    // "*" so the group columns are included once they exist, without breaking before.
+    .select("*")
     .eq("client_id", id)
-    .order("booking_date", { ascending: false });
+    .order("booking_date", { ascending: false })
+    .order("start_time");
 
   const serviceIds = Array.from(new Set((bookings ?? []).map((b) => b.service_id)));
   const { data: services } = serviceIds.length
@@ -129,6 +135,8 @@ export async function getClientDetail(id: string): Promise<ClientDetail | null> 
       serviceName: serviceName.get(b.service_id) ?? "—",
       subtotalNgn: b.subtotal_ngn,
       status: b.status,
+      guestName: b.guest_name ?? null,
+      groupId: b.booking_group_id ?? null,
     })),
   };
 }

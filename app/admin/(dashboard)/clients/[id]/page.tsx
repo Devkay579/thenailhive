@@ -49,7 +49,14 @@ export default async function AdminClientDetailPage({
                         {b.bookingDate} {b.startTime}
                       </Link>
                     </td>
-                    <td className="py-2 pr-3 text-ink-700">{b.serviceName}</td>
+                    <td className="py-2 pr-3 text-ink-700">
+                      {b.serviceName}
+                      {b.groupId ? (
+                        <span className="ml-1.5 inline-flex items-center rounded-full bg-blush-100 px-2 py-0.5 text-[11px] font-semibold text-wine-900">
+                          {b.guestName ? `for ${b.guestName}` : "group visit"}
+                        </span>
+                      ) : null}
+                    </td>
                     <td className="py-2 pr-3 text-ink-950">{formatNaira(b.subtotalNgn)}</td>
                     <td className="py-2">
                       <StatusBadge status={b.status} />

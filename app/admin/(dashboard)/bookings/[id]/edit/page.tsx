@@ -34,7 +34,10 @@ export default async function AdminEditBookingPage({ params }: { params: Promise
         addons={addons}
         depositPercent={depositPercent}
         paidDepositNgn={booking.depositPaidAt ? booking.depositNgn : null}
+        inGroup={Boolean(booking.groupId)}
+        clientName={booking.clientName}
         initial={{
+          guestName: booking.guestName ?? "",
           servicePriceId: booking.servicePriceId,
           followupServicePriceId: booking.followupServicePriceId,
           addonIds: booking.addonIds,

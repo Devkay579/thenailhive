@@ -34,7 +34,16 @@ const NEXT_ACTIONS: Partial<Record<BookingStatus, { label: string; status: Booki
   no_show: [{ label: "Re-open as Pending", status: "pending_payment" }],
 };
 
-export function BookingActions({ bookingId, status }: { bookingId: string; status: BookingStatus }) {
+export function BookingActions({
+  bookingId,
+  status,
+  inGroup = false,
+}: {
+  bookingId: string;
+  status: BookingStatus;
+  /** Part of a multi-service visit: rescheduling can move the whole visit. */
+  inGroup?: boolean;
+}) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -88,6 +97,7 @@ export function BookingActions({ bookingId, status }: { bookingId: string; statu
       {showReschedule ? (
         <RescheduleForm
           bookingId={bookingId}
+          inGroup={inGroup}
           onDone={() => {
             setShowReschedule(false);
             router.refresh();
@@ -98,8 +108,17 @@ export function BookingActions({ bookingId, status }: { bookingId: string; statu
   );
 }
 
-function RescheduleForm({ bookingId, onDone }: { bookingId: string; onDone: () => void }) {
+function RescheduleForm({
+  bookingId,
+  inGroup,
+  onDone,
+}: {
+  bookingId: string;
+  inGroup: boolean;
+  onDone: () => void;
+}) {
   const [date, setDate] = useState("");
+  const [moveVisit, setMoveVisit] = useState(true);
   const [time, setTime] = useState("");
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -109,12 +128,12 @@ function RescheduleForm({ bookingId, onDone }: { bookingId: string; onDone: () =
     if (!date || !time) return;
     setError(null);
     startTransition(async () => {
-      const result = await rescheduleBooking(bookingId, date, time);
+      const result = await rescheduleBooking(bookingId, date, time, inGroup && moveVisit);
       if (!result.ok) {
         setError(result.message);
         toast.error(result.message);
       } else {
-        toast.success("Booking rescheduled.");
+        toast.success(inGroup && moveVisit ? "Whole visit rescheduled." : "Booking rescheduled.");
         onDone();
       }
     });
@@ -137,6 +156,17 @@ function RescheduleForm({ bookingId, onDone }: { bookingId: string; onDone: () =
       >
         {isPending ? "Saving…" : "Save"}
       </button>
+      {inGroup ? (
+        <label className="flex w-full items-center gap-2 text-sm text-ink-950">
+          <input
+            type="checkbox"
+            checked={moveVisit}
+            onChange={(e) => setMoveVisit(e.target.checked)}
+            className="h-4 w-4 accent-wine-900"
+          />
+          Move the rest of the visit too (keeps it back-to-back)
+        </label>
+      ) : null}
       {error ? <p className="w-full text-sm text-wine-700">{error}</p> : null}
     </form>
   );
