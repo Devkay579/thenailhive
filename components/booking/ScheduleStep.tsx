@@ -2,7 +2,15 @@
 
 import { useEffect, useState } from "react";
 import { StepHeading } from "./StepHeading";
-import { formatTimeLabel, type WizardAction, type WizardState } from "./types";
+import {
+  formatDuration,
+  formatTimeLabel,
+  visitDurationMinutes,
+  visitPriceIds,
+  type BookableService,
+  type WizardAction,
+  type WizardState,
+} from "./types";
 
 type Slot = { start: string; end: string };
 
@@ -39,26 +47,31 @@ function hourOf(time: string) {
 }
 
 export function ScheduleStep({
+  services,
   state,
   dispatch,
 }: {
+  services: BookableService[];
   state: WizardState;
   dispatch: (action: WizardAction) => void;
 }) {
   const today = todayIso();
   const [date, setDate] = useState(state.date ?? today);
-  // A follow-up set after removal lengthens the appointment, so it changes which slots fit.
-  const nextServicePriceId = state.nextServicePriceId;
-  const requestKey = `${date}:${state.servicePriceId ?? ""}:${nextServicePriceId ?? ""}`;
+  // Every service in the visit (and any set done after a removal) adds to how
+  // long the visit takes, so all of them decide which start times fit.
+  const priceIds = visitPriceIds(services, state).join(",");
+  // Several services must fit back-to-back before the next booking.
+  const fit = state.items.length > 1 ? "&fit=1" : "";
+  const requestKey = `${date}:${priceIds}:${fit}`;
   const [result, setResult] = useState<FetchResult>({ key: "", slots: null, error: null });
-  const loading = state.servicePriceId != null && result.key !== requestKey;
+  const loading = priceIds !== "" && result.key !== requestKey;
+  const duration = visitDurationMinutes(services, state);
 
   useEffect(() => {
-    if (!state.servicePriceId) return;
+    if (!priceIds) return;
     let cancelled = false;
 
-    const nextParam = nextServicePriceId ? `&nextServicePriceId=${nextServicePriceId}` : "";
-    fetch(`/api/availability?date=${date}&servicePriceId=${state.servicePriceId}${nextParam}`)
+    fetch(`/api/availability?date=${date}&priceIds=${priceIds}${fit}`)
       .then((res) => {
         if (!res.ok) throw new Error("Failed to load availability");
         return res.json();
@@ -75,7 +88,7 @@ export function ScheduleStep({
     return () => {
       cancelled = true;
     };
-  }, [requestKey, date, state.servicePriceId, nextServicePriceId]);
+  }, [requestKey, date, priceIds, fit]);
 
   const { slots, error } = result.key === requestKey ? result : { slots: null, error: null };
 
@@ -90,7 +103,16 @@ export function ScheduleStep({
 
   return (
     <div>
-      <StepHeading n={4} title="Pick a" accent="date & time" />
+      <StepHeading
+        n={4}
+        title="Pick a"
+        accent="date & time"
+        sub={
+          state.items.length > 1
+            ? `Your ${state.items.length} services take about ${formatDuration(duration)} back-to-back. Pick when you'd like to start.`
+            : undefined
+        }
+      />
 
       <div className="mt-8">
         <div className="flex items-end justify-between gap-4">

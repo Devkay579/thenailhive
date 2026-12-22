@@ -1,6 +1,6 @@
 import { Section, Text } from "@react-email/components";
 import { formatNaira } from "@/lib/mock-data";
-import { DetailRow, EmailLayout, emailMutedStyle, emailTextStyle } from "./EmailLayout";
+import { DetailRow, EmailLayout, ServiceRows, emailMutedStyle, emailTextStyle } from "./EmailLayout";
 import type { BookingEmailProps } from "./types";
 
 export function BookingConfirmedEmail(props: BookingEmailProps) {
@@ -16,10 +16,7 @@ export function BookingConfirmedEmail(props: BookingEmailProps) {
       </Text>
 
       <Section style={{ margin: "16px 0" }}>
-        <DetailRow label="Service" value={`${props.serviceName}${props.lengthLabel ? ` · ${props.lengthLabel}` : ""}`} />
-        {props.addonNames.length > 0 && (
-          <DetailRow label="Extras" value={props.addonNames.join(", ")} />
-        )}
+        <ServiceRows {...props} />
         <DetailRow label="Date & time" value={`${props.dateLabel} at ${props.timeLabel}`} accent />
         <DetailRow label="Deposit paid" value={formatNaira(props.depositNgn)} />
         <DetailRow label="Balance due at appointment" value={formatNaira(props.balanceNgn)} accent />

@@ -4,6 +4,8 @@ export type BookingEmailProps = {
   serviceName: string;
   lengthLabel: string;
   addonNames: string[];
+  /** Multi-service visits: one row per service, labelled with who it's for. */
+  serviceRows?: Array<{ label: string; value: string }>;
   dateLabel: string;
   timeLabel: string;
   subtotalNgn: number;

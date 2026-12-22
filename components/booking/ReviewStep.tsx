@@ -8,7 +8,14 @@ import { createBooking } from "@/app/book/actions";
 import { BookingSummary } from "./BookingSummary";
 import { StepHeading } from "./StepHeading";
 import type { GalleryLook } from "@/lib/data/gallery";
-import { findNextService, findServicePrice, type BookableAddon, type BookableService, type WizardState } from "./types";
+import {
+  isItemComplete,
+  itemGuestName,
+  orderedItems,
+  type BookableAddon,
+  type BookableService,
+  type WizardState,
+} from "./types";
 
 export function ReviewStep({
   services,
@@ -29,17 +36,18 @@ export function ReviewStep({
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
 
-  const match = findServicePrice(services, state.servicePriceId);
-
-  if (!match) return null;
+  if (state.items.length === 0 || !state.items.every(isItemComplete)) return null;
 
   function handleSubmit() {
     setError(null);
     startTransition(async () => {
       const result = await createBooking({
-        servicePriceId: state.servicePriceId!,
-        nextServicePriceId: findNextService(services, state) ? state.nextServicePriceId : null,
-        addonIds: state.addonIds,
+        // In the order they're done: person by person, removal first.
+        items: orderedItems(services, state).map((item) => ({
+          servicePriceId: item.servicePriceId!,
+          addonIds: item.addonIds,
+          guestName: itemGuestName(state, item),
+        })),
         date: state.date!,
         startTime: state.startTime!,
         name: state.name,
@@ -104,7 +112,8 @@ export function ReviewStep({
       </dl>
 
       <p className="mt-6 text-sm leading-relaxed text-ink-700">
-        Your {depositPercent}% deposit is non-refundable and secures your slot. After confirming,
+        {state.items.length > 1 ? "One" : "Your"} {depositPercent}% deposit{state.items.length > 1 ? " for the whole visit" : ""} is
+        non-refundable and secures your slot. After confirming,
         you&apos;ll send it via bank transfer and share proof on WhatsApp.
       </p>
 

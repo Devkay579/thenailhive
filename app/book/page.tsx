@@ -34,7 +34,7 @@ export default async function BookPage({ searchParams }: PageProps<"/book">) {
             <span className="font-script font-medium italic text-wine-900">appointment</span>
           </h1>
           <p className="mt-4 max-w-md text-sm text-ink-700 sm:text-base">
-            Six quick steps. Your slot is held as soon as you confirm.
+            A few quick steps. Book for yourself or the whole squad. Your slot is held as soon as you confirm.
           </p>
         </Container>
       </section>

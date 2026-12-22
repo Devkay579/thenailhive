@@ -109,3 +109,36 @@ export function DetailRow({
     </Row>
   );
 }
+
+/** The service line(s) of a booking email: "Service" + "Extras" for a single
+ * booking, or one row per service (labelled with who it's for) for a visit
+ * with several services. */
+export function ServiceRows({
+  serviceName,
+  lengthLabel,
+  addonNames,
+  serviceRows,
+  showExtras = true,
+}: {
+  serviceName: string;
+  lengthLabel: string;
+  addonNames: string[];
+  serviceRows?: Array<{ label: string; value: string }>;
+  showExtras?: boolean;
+}) {
+  if (serviceRows && serviceRows.length > 0) {
+    return (
+      <>
+        {serviceRows.map((row, i) => (
+          <DetailRow key={i} label={row.label} value={row.value} />
+        ))}
+      </>
+    );
+  }
+  return (
+    <>
+      <DetailRow label="Service" value={`${serviceName}${lengthLabel ? ` · ${lengthLabel}` : ""}`} />
+      {showExtras && addonNames.length > 0 ? <DetailRow label="Extras" value={addonNames.join(", ")} /> : null}
+    </>
+  );
+}

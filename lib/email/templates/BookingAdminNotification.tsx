@@ -1,6 +1,6 @@
 import { Button, Section, Text } from "@react-email/components";
 import { formatNaira } from "@/lib/mock-data";
-import { DetailRow, EmailLayout, emailMutedStyle, emailTextStyle } from "./EmailLayout";
+import { DetailRow, EmailLayout, ServiceRows, emailMutedStyle, emailTextStyle } from "./EmailLayout";
 import type { BookingAdminNotificationProps } from "./types";
 
 /** Sent to the business inbox when a client books online, and again when a
@@ -27,8 +27,7 @@ export function BookingAdminNotificationEmail(props: BookingAdminNotificationPro
         <DetailRow label="Client" value={props.clientName} />
         <DetailRow label="Phone" value={props.clientPhone || "—"} />
         <DetailRow label="Email" value={props.clientEmail || "—"} />
-        <DetailRow label="Service" value={`${props.serviceName}${props.lengthLabel ? ` · ${props.lengthLabel}` : ""}`} />
-        {props.addonNames.length > 0 && <DetailRow label="Extras" value={props.addonNames.join(", ")} />}
+        <ServiceRows {...props} />
         <DetailRow label="Date & time" value={`${props.dateLabel} at ${props.timeLabel}`} />
         <DetailRow label="Total" value={formatNaira(props.subtotalNgn)} />
         <DetailRow label="Deposit" value={formatNaira(props.depositNgn)} accent />

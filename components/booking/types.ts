@@ -6,7 +6,7 @@ export const STEPS = ["service", "length", "extras", "schedule", "details", "rev
 export type Step = (typeof STEPS)[number];
 
 export const STEP_LABELS: Record<Step, string> = {
-  service: "Service",
+  service: "Services",
   length: "Length",
   extras: "Extras",
   schedule: "Date & Time",
@@ -20,20 +20,33 @@ export type InspirationUpload = {
   fileName: string;
 };
 
-/** Slug of the service that can be followed by a second service in the same
- * appointment (take the old set off, then put something new on). */
+/** Slug of the service that takes the old set off. Ticked alongside another
+ * service, it's done first so the new set goes straight on. */
 export const REMOVAL_SLUG = "removal";
 
-/** `nextServiceId` value for a removal booking with nothing done after it. */
-export const REMOVAL_ONLY = "removal-only";
+/** Most services one online booking can hold (keeps a single visit to a sane day). */
+export const MAX_ITEMS = 6;
+/** Most people one online booking can cover. */
+export const MAX_PEOPLE = 4;
+
+/** Someone having services done. The booker is the person with name null. */
+export type Person = { key: string; name: string | null };
+
+/** One ticked service for one person. */
+export type CartItem = {
+  key: string;
+  personKey: string;
+  serviceId: string;
+  servicePriceId: string | null;
+  addonIds: string[];
+};
 
 export type WizardState = {
-  serviceId: string | null;
-  servicePriceId: string | null;
-  /** Removal bookings only: the service done after removal, or REMOVAL_ONLY. */
-  nextServiceId: string | null;
-  nextServicePriceId: string | null;
-  addonIds: string[];
+  people: Person[];
+  /** The person whose services the service step is showing. */
+  activePersonKey: string;
+  /** In the order they were ticked; see orderedItems() for the order they're done. */
+  items: CartItem[];
   date: string | null;
   startTime: string | null;
   name: string;
@@ -45,12 +58,18 @@ export type WizardState = {
   policyAccepted: boolean;
 };
 
+const ME = "me";
+
+let keyCounter = 0;
+function newKey(prefix: string) {
+  keyCounter += 1;
+  return `${prefix}-${keyCounter}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
 export const initialWizardState: WizardState = {
-  serviceId: null,
-  servicePriceId: null,
-  nextServiceId: null,
-  nextServicePriceId: null,
-  addonIds: [],
+  people: [{ key: ME, name: null }],
+  activePersonKey: ME,
+  items: [],
   date: null,
   startTime: null,
   name: "",
@@ -63,57 +82,86 @@ export const initialWizardState: WizardState = {
 };
 
 export type WizardAction =
-  | { type: "SET_SERVICE"; serviceId: string; defaultPriceId?: string }
-  | { type: "SET_LENGTH"; servicePriceId: string }
-  | { type: "SET_NEXT_SERVICE"; nextServiceId: string }
-  | { type: "SET_NEXT_LENGTH"; nextServicePriceId: string }
-  | { type: "TOGGLE_ADDON"; addonId: string }
+  | { type: "TOGGLE_SERVICE"; serviceId: string; defaultPriceId?: string }
+  | { type: "SET_LENGTH"; itemKey: string; servicePriceId: string }
+  | { type: "TOGGLE_ADDON"; itemKey: string; addonId: string }
+  | { type: "ADD_PERSON" }
+  | { type: "REMOVE_PERSON"; personKey: string }
+  | { type: "SELECT_PERSON"; personKey: string }
+  | { type: "SET_PERSON_NAME"; personKey: string; name: string }
   | { type: "SET_SCHEDULE"; date: string; startTime: string }
   | { type: "SET_FIELD"; field: "name" | "phone" | "email" | "instagram" | "notes"; value: string }
   | { type: "ADD_INSPIRATION"; upload: InspirationUpload }
   | { type: "REMOVE_INSPIRATION"; path: string }
   | { type: "SET_POLICY_ACCEPTED"; value: boolean };
 
+/** Changes that alter how long the visit takes also clear the chosen slot. */
+const unschedule = { date: null, startTime: null };
+
 export function wizardReducer(state: WizardState, action: WizardAction): WizardState {
   switch (action.type) {
-    case "SET_SERVICE":
-      if (state.serviceId === action.serviceId) return state;
-      // Changing the service invalidates length/extras/schedule chosen for the old one.
-      return {
-        ...state,
+    case "TOGGLE_SERVICE": {
+      const existing = state.items.find(
+        (i) => i.personKey === state.activePersonKey && i.serviceId === action.serviceId,
+      );
+      if (existing) {
+        return { ...state, ...unschedule, items: state.items.filter((i) => i.key !== existing.key) };
+      }
+      if (state.items.length >= MAX_ITEMS) return state;
+      const item: CartItem = {
+        key: newKey("item"),
+        personKey: state.activePersonKey,
         serviceId: action.serviceId,
         // Single-tier services (e.g. Removal's "Soak Off") need no length choice.
         servicePriceId: action.defaultPriceId ?? null,
-        nextServiceId: null,
-        nextServicePriceId: null,
         addonIds: [],
-        date: null,
-        startTime: null,
       };
+      return { ...state, ...unschedule, items: [...state.items, item] };
+    }
     case "SET_LENGTH":
-      if (state.servicePriceId === action.servicePriceId) return state;
-      return { ...state, servicePriceId: action.servicePriceId, date: null, startTime: null };
-    case "SET_NEXT_SERVICE":
-      if (state.nextServiceId === action.nextServiceId) return state;
       return {
         ...state,
-        nextServiceId: action.nextServiceId,
-        nextServicePriceId: null,
-        date: null,
-        startTime: null,
+        ...unschedule,
+        items: state.items.map((i) => (i.key === action.itemKey ? { ...i, servicePriceId: action.servicePriceId } : i)),
       };
-    case "SET_NEXT_LENGTH":
-      if (state.nextServicePriceId === action.nextServicePriceId) return state;
-      return { ...state, nextServicePriceId: action.nextServicePriceId, date: null, startTime: null };
-    case "TOGGLE_ADDON": {
-      const has = state.addonIds.includes(action.addonId);
+    case "TOGGLE_ADDON":
       return {
         ...state,
-        addonIds: has
-          ? state.addonIds.filter((id) => id !== action.addonId)
-          : [...state.addonIds, action.addonId],
+        items: state.items.map((i) =>
+          i.key !== action.itemKey
+            ? i
+            : {
+                ...i,
+                addonIds: i.addonIds.includes(action.addonId)
+                  ? i.addonIds.filter((id) => id !== action.addonId)
+                  : [...i.addonIds, action.addonId],
+              },
+        ),
+      };
+    case "ADD_PERSON": {
+      if (state.people.length >= MAX_PEOPLE) return state;
+      const person: Person = { key: newKey("person"), name: "" };
+      return { ...state, people: [...state.people, person], activePersonKey: person.key };
+    }
+    case "REMOVE_PERSON": {
+      if (action.personKey === ME) return state;
+      return {
+        ...state,
+        ...unschedule,
+        people: state.people.filter((p) => p.key !== action.personKey),
+        items: state.items.filter((i) => i.personKey !== action.personKey),
+        activePersonKey: state.activePersonKey === action.personKey ? ME : state.activePersonKey,
       };
     }
+    case "SELECT_PERSON":
+      return state.people.some((p) => p.key === action.personKey)
+        ? { ...state, activePersonKey: action.personKey }
+        : state;
+    case "SET_PERSON_NAME":
+      return {
+        ...state,
+        people: state.people.map((p) => (p.key === action.personKey && p.name !== null ? { ...p, name: action.name } : p)),
+      };
     case "SET_SCHEDULE":
       return { ...state, date: action.date, startTime: action.startTime };
     case "SET_FIELD":
@@ -147,6 +195,13 @@ export function formatDateLabel(isoDate: string) {
   });
 }
 
+export function formatDuration(minutes: number) {
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  if (!h) return `${m} min`;
+  return m ? `${h} hr ${m} min` : `${h} hr${h > 1 ? "s" : ""}`;
+}
+
 export function findService(services: BookableService[], id: string | null) {
   return services.find((s) => s.id === id) ?? null;
 }
@@ -159,37 +214,96 @@ export function findServicePrice(services: BookableService[], id: string | null)
   return null;
 }
 
-/** Picking a service; single-tier services (e.g. Removal's "Soak Off") get their only tier selected too. */
-export function selectServiceAction(service: BookableService): WizardAction {
+/** Ticking a service; single-tier services get their only tier selected too. */
+export function toggleServiceAction(service: BookableService): WizardAction {
   return {
-    type: "SET_SERVICE",
+    type: "TOGGLE_SERVICE",
     serviceId: service.id,
     defaultPriceId: service.prices.length === 1 ? service.prices[0].id : undefined,
   };
 }
 
 /** Wizard state for arriving from a "Book" link that names a service
- * (/book?service=<slug>), so the client doesn't have to pick it again. */
+ * (/book?service=<slug>): that service starts ticked for the booker. */
 export function initialStateForService(services: BookableService[], slug: string | null): WizardState {
   const service = services.find((s) => s.slug === slug);
-  return service ? wizardReducer(initialWizardState, selectServiceAction(service)) : initialWizardState;
-}
-
-/** The first step still needing a choice once a service is preselected. */
-export function startStepForService(services: BookableService[], state: WizardState): Step {
-  const service = findService(services, state.serviceId);
-  if (!service || service.slug === REMOVAL_SLUG) return "service"; // removal still needs "what's next?"
-  return state.servicePriceId ? "extras" : "length";
+  return service ? wizardReducer(initialWizardState, toggleServiceAction(service)) : initialWizardState;
 }
 
 export function isRemoval(services: BookableService[], serviceId: string | null) {
   return findService(services, serviceId)?.slug === REMOVAL_SLUG;
 }
 
-/** The service booked after removal, or null for "just removal" / non-removal bookings. */
-export function findNextService(services: BookableService[], state: WizardState) {
-  if (!isRemoval(services, state.serviceId) || state.nextServiceId === REMOVAL_ONLY) return null;
-  return findService(services, state.nextServiceId);
+export function findPerson(state: WizardState, key: string) {
+  return state.people.find((p) => p.key === key) ?? null;
+}
+
+/** Who a person is, as shown to the client. */
+export function personLabel(person: Person | null) {
+  if (!person || person.name === null) return "You";
+  return person.name.trim() || "Guest";
+}
+
+export function itemOwnerLabel(state: WizardState, item: CartItem) {
+  return personLabel(findPerson(state, item.personKey));
+}
+
+/** The guest's name for an item, or null when it's the booker's own. */
+export function itemGuestName(state: WizardState, item: CartItem) {
+  const person = findPerson(state, item.personKey);
+  return person?.name?.trim() || null;
+}
+
+/** Services in the order they're done: person by person, and for each
+ * person any removal first so the new set goes straight on. */
+export function orderedItems(services: BookableService[], state: WizardState): CartItem[] {
+  return state.people.flatMap((person) => {
+    const theirs = state.items.filter((i) => i.personKey === person.key);
+    return [...theirs.filter((i) => isRemoval(services, i.serviceId)), ...theirs.filter((i) => !isRemoval(services, i.serviceId))];
+  });
+}
+
+/** Every price tier in the visit, in order -- what availability is checked for. */
+export function visitPriceIds(services: BookableService[], state: WizardState): string[] {
+  return orderedItems(services, state).flatMap((i) => (i.servicePriceId ? [i.servicePriceId] : []));
+}
+
+export function itemDurationMinutes(services: BookableService[], item: CartItem) {
+  return findServicePrice(services, item.servicePriceId)?.price.durationMinutes ?? 0;
+}
+
+export function visitDurationMinutes(services: BookableService[], state: WizardState) {
+  return state.items.reduce((sum, item) => sum + itemDurationMinutes(services, item), 0);
+}
+
+/** Items whose service has several lengths to choose between. */
+export function itemsNeedingLength(services: BookableService[], state: WizardState) {
+  return orderedItems(services, state).filter((i) => (findService(services, i.serviceId)?.prices.length ?? 0) > 1);
+}
+
+/** Why the service step can't continue yet, or null when it can. */
+export function serviceStepProblem(state: WizardState): string | null {
+  if (state.items.length === 0) return "Pick at least one service.";
+  for (const person of state.people) {
+    if (person.name === null) continue;
+    const name = person.name.trim();
+    if (name.length < 2) return "Add a name for each person you're booking for.";
+    if (!state.items.some((i) => i.personKey === person.key)) return `Pick a service for ${name}, or remove them.`;
+  }
+  return null;
+}
+
+export function isItemComplete(item: CartItem) {
+  return Boolean(item.servicePriceId);
+}
+
+/** Steps with nothing to ask are skipped (e.g. Length when every ticked
+ * service has a single tier). */
+export function isStepNeeded(step: Step, state: WizardState, services: BookableService[]) {
+  if (step === "length") return itemsNeedingLength(services, state).length > 0;
+  // Extras go on a set; a removal-only visit has nothing to add them to.
+  if (step === "extras") return state.items.some((i) => !isRemoval(services, i.serviceId));
+  return true;
 }
 
 export type DetailsField = "name" | "phone" | "email";
@@ -222,15 +336,11 @@ export function detailsErrors(state: WizardState): Record<DetailsField, string |
 }
 
 export function canAdvance(step: Step, state: WizardState, services: BookableService[]): boolean {
-  const removal = isRemoval(services, state.serviceId);
   switch (step) {
     case "service":
-      return Boolean(state.serviceId) && (!removal || Boolean(state.nextServiceId));
+      return serviceStepProblem(state) === null;
     case "length":
-      return (
-        Boolean(state.servicePriceId) &&
-        (!findNextService(services, state) || Boolean(state.nextServicePriceId))
-      );
+      return itemsNeedingLength(services, state).every(isItemComplete);
     case "extras":
       return true;
     case "schedule":
@@ -238,7 +348,7 @@ export function canAdvance(step: Step, state: WizardState, services: BookableSer
     case "details":
       return Object.values(detailsErrors(state)).every((e) => e === null) && state.policyAccepted;
     case "review":
-      return true;
+      return state.items.length > 0 && state.items.every(isItemComplete);
     default:
       return false;
   }

@@ -4,15 +4,35 @@ import { AnimatePresence, motion } from "framer-motion";
 import { formatNaira } from "@/lib/mock-data";
 import { LogoMark } from "@/components/ui/Logo";
 import {
-  findNextService,
   findService,
   findServicePrice,
   formatDateLabel,
+  formatDuration,
   formatTimeLabel,
+  itemOwnerLabel,
+  orderedItems,
+  visitDurationMinutes,
   type BookableAddon,
   type BookableService,
+  type CartItem,
   type WizardState,
 } from "./types";
+
+/** Price breakdown for one service in the visit. The deposit is rounded per
+ * service, exactly as the server stores it, so the totals always match. */
+export function itemTotals(
+  services: BookableService[],
+  addons: BookableAddon[],
+  item: CartItem,
+  depositPercent: number,
+) {
+  const service = findService(services, item.serviceId);
+  const match = findServicePrice(services, item.servicePriceId);
+  const selectedAddons = addons.filter((a) => item.addonIds.includes(a.id));
+  const subtotal = match ? match.price.priceNgn + selectedAddons.reduce((sum, a) => sum + a.priceNgn, 0) : 0;
+  const deposit = Math.round((subtotal * depositPercent) / 100);
+  return { service, match, selectedAddons, subtotal, deposit };
+}
 
 export function computeTotals(
   services: BookableService[],
@@ -20,16 +40,21 @@ export function computeTotals(
   state: WizardState,
   depositPercent: number,
 ) {
-  const match = findServicePrice(services, state.servicePriceId);
-  const nextMatch = findNextService(services, state) ? findServicePrice(services, state.nextServicePriceId) : null;
-  const selectedAddons = addons.filter((a) => state.addonIds.includes(a.id));
-  if (!match) return { match: null, nextMatch, selectedAddons, subtotal: 0, deposit: 0, balance: 0 };
-  const subtotal =
-    match.price.priceNgn +
-    (nextMatch?.price.priceNgn ?? 0) +
-    selectedAddons.reduce((sum, a) => sum + a.priceNgn, 0);
-  const deposit = Math.round((subtotal * depositPercent) / 100);
-  return { match, nextMatch, selectedAddons, subtotal, deposit, balance: subtotal - deposit };
+  const lines = orderedItems(services, state).map((item) => ({
+    item,
+    owner: itemOwnerLabel(state, item),
+    ...itemTotals(services, addons, item, depositPercent),
+  }));
+  const subtotal = lines.reduce((sum, l) => sum + l.subtotal, 0);
+  const deposit = lines.reduce((sum, l) => sum + l.deposit, 0);
+  return { lines, subtotal, deposit, balance: subtotal - deposit };
+}
+
+/** "Plain Acrylic · Medium" (just the name for single-tier services). */
+export function itemServiceLabel(t: ReturnType<typeof itemTotals>) {
+  if (!t.service) return null;
+  const length = t.service.prices.length > 1 ? t.match?.price.lengthLabel : null;
+  return length ? `${t.service.name} · ${length}` : t.service.name;
 }
 
 function Field({ label, value }: { label: string; value: string | null }) {
@@ -59,7 +84,8 @@ function Field({ label, value }: { label: string; value: string | null }) {
 /**
  * The appointment card that fills itself in as the client moves through the
  * wizard: service, length, extras and slot are "handwritten" onto its lines,
- * and the tear-off section below the perforation carries the money.
+ * and the tear-off section below the perforation carries the money. With
+ * several services in the visit, each gets its own line with who it's for.
  */
 export function BookingSummary({
   services,
@@ -72,14 +98,11 @@ export function BookingSummary({
   state: WizardState;
   depositPercent: number;
 }) {
-  const service = findService(services, state.serviceId);
-  const nextService = findNextService(services, state);
-  const { match, nextMatch, selectedAddons, subtotal, deposit, balance } = computeTotals(
-    services,
-    addons,
-    state,
-    depositPercent,
-  );
+  const { lines, subtotal, deposit, balance } = computeTotals(services, addons, state, depositPercent);
+  const multi = lines.length > 1 || state.people.length > 1;
+  const showOwner = state.people.length > 1;
+  const first = lines[0];
+  const duration = visitDurationMinutes(services, state);
 
   return (
     <div className="overflow-hidden rounded-2xl bg-[#fffdf9] shadow-[0_2px_3px_rgb(26_21_18/0.08),18px_24px_40px_-20px_rgb(46_14_21/0.4)] ring-1 ring-ink-950/10">
@@ -89,20 +112,57 @@ export function BookingSummary({
       </div>
 
       <dl className="space-y-4 px-6 py-6">
-        <Field
-          label="Service"
-          value={service ? (nextService ? `${service.name} + ${nextService.name}` : service.name) : null}
-        />
-        <Field
-          label="Length"
-          value={nextService ? (nextMatch?.price.lengthLabel ?? null) : (match?.price.lengthLabel ?? null)}
-        />
-        <Field
-          label="Extras"
-          value={selectedAddons.length ? selectedAddons.map((a) => a.name.split(" / ")[0]).join(", ") : null}
-        />
+        {multi ? (
+          <div>
+            <dt className="text-[10px] font-semibold uppercase tracking-[0.2em] text-ink-700">
+              {lines.length} services &middot; back-to-back
+            </dt>
+            <dd>
+              <ol className="mt-2 space-y-2.5">
+                {lines.map((l) => (
+                  <li key={l.item.key} className="border-b border-ink-950/15 pb-1.5">
+                    <div className="flex items-baseline justify-between gap-3">
+                      <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-ink-700">
+                        {showOwner ? l.owner : `Service ${lines.indexOf(l) + 1}`}
+                      </span>
+                      {l.subtotal ? (
+                        <span className="text-xs font-semibold text-ink-950">{formatNaira(l.subtotal)}</span>
+                      ) : null}
+                    </div>
+                    <p
+                      className={`truncate font-script text-lg italic leading-tight ${l.service ? "text-wine-900" : "text-ink-700/30"}`}
+                    >
+                      {itemServiceLabel(l) ?? "Choosing…"}
+                    </p>
+                    {l.selectedAddons.length ? (
+                      <p className="truncate text-xs text-ink-700">
+                        + {l.selectedAddons.map((a) => a.name.split(" / ")[0]).join(", ")}
+                      </p>
+                    ) : null}
+                  </li>
+                ))}
+              </ol>
+            </dd>
+          </div>
+        ) : (
+          <>
+            <Field
+              label="Service"
+              value={first?.service?.name ?? null}
+            />
+            <Field
+              label="Length"
+              value={first?.match?.price.lengthLabel ?? null}
+            />
+            <Field
+              label="Extras"
+              value={first?.selectedAddons.length ? first.selectedAddons.map((a) => a.name.split(" / ")[0]).join(", ") : null}
+            />
+          </>
+        )}
         <Field label="Date" value={state.date ? formatDateLabel(state.date) : null} />
         <Field label="Time" value={state.startTime ? formatTimeLabel(state.startTime) : null} />
+        {multi && duration ? <Field label="Takes" value={`About ${formatDuration(duration)}`} /> : null}
       </dl>
 
       {/* Perforation */}
@@ -113,7 +173,7 @@ export function BookingSummary({
       </div>
 
       <div className="space-y-2 px-6 pb-6 pt-5 text-sm">
-        {match ? (
+        {subtotal > 0 ? (
           <>
             <div className="flex items-end">
               <span className="text-ink-700">Total</span>

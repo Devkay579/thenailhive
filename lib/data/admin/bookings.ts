@@ -1,6 +1,7 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { BookingStatus, PaymentMethod } from "@/lib/supabase/types";
+import { getBookingById, type BookingDetails } from "@/lib/data/booking";
 
 export const BOOKINGS_PAGE_SIZE = 20;
 
@@ -18,6 +19,10 @@ export type BookingListRow = {
   balanceNgn: number;
   depositPaid: boolean;
   status: BookingStatus;
+  /** Who this service is for when it isn't the booker (multi-service visits). */
+  guestName: string | null;
+  /** Shared by every booking in one multi-service visit. */
+  groupId: string | null;
 };
 
 export type BookingsPage = {
@@ -84,10 +89,8 @@ export async function getBookings(
 
   let query = supabase
     .from("bookings")
-    .select(
-      "id, booking_ref, booking_date, start_time, subtotal_ngn, deposit_ngn, balance_ngn, deposit_paid_at, status, client_id, service_id, service_price_id, followup_service_price_id",
-      { count: "exact" },
-    )
+    // "*" rather than a column list so this works before the group columns exist.
+    .select("*", { count: "exact" })
     .order("booking_date", { ascending: false })
     .order("start_time", { ascending: false });
 
@@ -163,6 +166,8 @@ export async function getBookings(
       balanceNgn: b.balance_ngn,
       depositPaid: Boolean(b.deposit_paid_at),
       status: b.status as BookingStatus,
+      guestName: b.guest_name ?? null,
+      groupId: b.booking_group_id ?? null,
     };
   });
 
@@ -185,6 +190,8 @@ export type BookingDetail = BookingListRow & {
   paymentReference: string | null;
   /** The gallery design the client booked from ("Book this look"). */
   chosenLook: { title: string; category: string; imageUrl: string | null; mediaType: "image" | "video" } | null;
+  /** Multi-service visits: every active service in the visit, in order, and its combined money. */
+  visit: BookingDetails | null;
 };
 
 export async function getBookingDetail(id: string): Promise<BookingDetail | null> {
@@ -246,6 +253,9 @@ export async function getBookingDetail(id: string): Promise<BookingDetail | null
     balanceNgn: booking.balance_ngn,
     depositPaid: Boolean(booking.deposit_paid_at),
     status: booking.status as BookingStatus,
+    guestName: booking.guest_name ?? null,
+    groupId: booking.booking_group_id ?? null,
+    visit: booking.booking_group_id ? await getBookingById(booking.id) : null,
     addonNames: (addons ?? []).map((a) => a.name),
     notes: booking.notes,
     inspirationUrls,

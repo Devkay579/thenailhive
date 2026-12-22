@@ -6,6 +6,7 @@ import { AdminCard, StatusBadge, secondaryButtonClass } from "@/components/admin
 import { BookingActions } from "@/components/admin/BookingActions";
 import { PaymentPanel } from "@/components/admin/PaymentPanel";
 import { DeleteBookingButton } from "@/components/admin/DeleteBookingButton";
+import { formatNaira } from "@/lib/mock-data";
 
 export default async function AdminBookingDetailPage({
   params,
@@ -23,8 +24,15 @@ export default async function AdminBookingDetailPage({
           &larr; Back to bookings
         </Link>
         <div className="mt-2 flex flex-wrap items-center gap-3">
-          <h1 className="font-display text-3xl font-semibold tracking-tight text-ink-950 sm:text-4xl">{booking.clientName}</h1>
+          <h1 className="font-display text-3xl font-semibold tracking-tight text-ink-950 sm:text-4xl">
+            {booking.guestName ?? booking.clientName}
+          </h1>
           <StatusBadge status={booking.status} />
+          {booking.guestName ? (
+            <span className="rounded-full bg-blush-100 px-2.5 py-1 text-xs font-semibold text-wine-900">
+              Guest of {booking.clientName}
+            </span>
+          ) : null}
           <Link href={`/admin/bookings/${booking.id}/edit`} className={`${secondaryButtonClass} ml-auto h-9`}>
             Edit booking
           </Link>
@@ -34,6 +42,51 @@ export default async function AdminBookingDetailPage({
           <span className="font-mono">{booking.bookingRef}</span>
         </p>
       </div>
+
+      {booking.visit && booking.visit.items.length > 1 ? (
+        <AdminCard title={`Group visit · ${booking.visit.items.length} services`}>
+          <p className="mb-3 text-sm text-ink-700">
+            Booked together by {booking.clientName}, back-to-back. One deposit of{" "}
+            <span className="font-semibold text-ink-950">{formatNaira(booking.visit.depositNgn)}</span> covers the whole
+            visit (total {formatNaira(booking.visit.subtotalNgn)}). Recording the deposit or confirming updates every
+            service below; cancel, complete or no-show each one on its own.
+          </p>
+          <ol className="divide-y divide-ink-950/[0.07] text-sm">
+            {booking.visit.items.map((item) => {
+              const current = item.id === booking.id;
+              return (
+                <li key={item.id}>
+                  <Link
+                    href={`/admin/bookings/${item.id}`}
+                    aria-current={current ? "page" : undefined}
+                    className={`flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 rounded-lg px-2 py-2 ${
+                      current ? "bg-blush-100/70" : "hover:bg-cream-100"
+                    }`}
+                  >
+                    <span className="font-medium text-ink-950">
+                      {item.startTime.slice(0, 5)}–{item.endTime.slice(0, 5)} · {item.guestName ?? booking.clientName}
+                    </span>
+                    <span className="text-ink-700">
+                      {item.serviceName}
+                      {item.lengthLabel ? ` · ${item.lengthLabel}` : ""}
+                      {item.addonNames.length ? ` + ${item.addonNames.join(", ")}` : ""}
+                    </span>
+                  </Link>
+                </li>
+              );
+            })}
+          </ol>
+          {booking.visit.id !== booking.id ? (
+            <p className="mt-3 text-xs text-ink-700">
+              Notes, inspiration photos and any chosen look are on the{" "}
+              <Link href={`/admin/bookings/${booking.visit.id}`} className="font-semibold text-wine-900 underline">
+                first service
+              </Link>
+              .
+            </p>
+          ) : null}
+        </AdminCard>
+      ) : null}
 
       <AdminCard title="Actions">
         <BookingActions bookingId={booking.id} status={booking.status} />

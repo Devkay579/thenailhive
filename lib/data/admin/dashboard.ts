@@ -109,7 +109,7 @@ export async function getDashboardData(): Promise<DashboardData> {
   const [todayBookingsRes, yearBookingsRes, recentRes] = await Promise.all([
     supabase
       .from("bookings")
-      .select("id, start_time, subtotal_ngn, deposit_ngn, status, client_id, service_id")
+      .select("*") // "*" so guest_name is included once it exists
       .eq("booking_date", today),
     // The month's bookings are a subset of the year's -- fetch the whole
     // year once and slice it, rather than querying bookings twice.
@@ -172,7 +172,9 @@ export async function getDashboardData(): Promise<DashboardData> {
       .map((b) => ({
         id: b.id,
         startTime: b.start_time.slice(0, 5),
-        clientName: clientName.get(b.client_id) ?? "—",
+        clientName: b.guest_name
+          ? `${b.guest_name} (via ${clientName.get(b.client_id) ?? "—"})`
+          : (clientName.get(b.client_id) ?? "—"),
         serviceName: serviceName.get(b.service_id) ?? "—",
         status: b.status,
       })),

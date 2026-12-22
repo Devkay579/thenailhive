@@ -187,6 +187,7 @@ export default async function AdminBookingsPage({ searchParams }: { searchParams
                   <p className="mt-2 text-sm text-ink-700">
                     {b.serviceName}
                     {b.lengthLabel ? ` · ${b.lengthLabel}` : ""}
+                    <GuestTag guestName={b.guestName} groupId={b.groupId} />
                   </p>
                   <div className="mt-2 flex items-center justify-between text-sm">
                     <span className="font-mono text-xs text-ink-700">{b.bookingRef}</span>
@@ -243,6 +244,7 @@ export default async function AdminBookingsPage({ searchParams }: { searchParams
                       <td className="py-2 pr-3 text-ink-700">
                         {b.serviceName}
                         {b.lengthLabel ? ` · ${b.lengthLabel}` : ""}
+                        <GuestTag guestName={b.guestName} groupId={b.groupId} />
                       </td>
                       <td className="py-2 pr-3 text-ink-950">{formatNaira(b.subtotalNgn)}</td>
                       <td className="py-2 pr-3">
@@ -287,5 +289,15 @@ export default async function AdminBookingsPage({ searchParams }: { searchParams
         />
       </AdminCard>
     </div>
+  );
+}
+
+/** Marks a service that's part of a multi-service visit, and who it's for. */
+function GuestTag({ guestName, groupId }: { guestName: string | null; groupId: string | null }) {
+  if (!groupId) return null;
+  return (
+    <span className="ml-1.5 inline-flex items-center rounded-full bg-blush-100 px-2 py-0.5 text-[11px] font-semibold text-wine-900">
+      {guestName ? `for ${guestName}` : "group visit"}
+    </span>
   );
 }

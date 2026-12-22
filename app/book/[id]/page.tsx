@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/Button";
 import { Kicker } from "@/components/ui/SectionHeading";
 import { CopyButton } from "@/components/ui/CopyButton";
 import { WhatsAppIcon } from "@/components/icons";
-import { getBookingById } from "@/lib/data/booking";
+import { describeItems, getBookingById } from "@/lib/data/booking";
 import { getBusinessInfo } from "@/lib/data/settings";
 import { formatNaira } from "@/lib/mock-data";
 
@@ -41,10 +41,15 @@ export default async function BookingConfirmationPage({
   });
   const timeLabel = booking.startTime.slice(0, 5);
 
+  const multi = booking.items.length > 1 || booking.items[0]?.guestName !== null;
+  const serviceLines = describeItems(booking.items);
+
   const message = encodeURIComponent(
     `Hi THENAILHIVE! I just booked an appointment.\n` +
       `Booking ref: ${booking.id.slice(0, 8)}\n` +
-      `Service: ${booking.serviceName}${booking.lengthLabel ? ` (${booking.lengthLabel})` : ""}\n` +
+      (multi
+        ? `Services:\n${serviceLines.map((l) => `- ${l}`).join("\n")}\n`
+        : `Service: ${booking.serviceName}${booking.lengthLabel ? ` (${booking.lengthLabel})` : ""}\n`) +
       `Date: ${dateLabel} at ${timeLabel}\n` +
       `Deposit due: ${formatNaira(booking.depositNgn)}\n` +
       `I'm sending my deposit payment proof now.`,
@@ -54,12 +59,26 @@ export default async function BookingConfirmationPage({
   const { bank } = businessInfo;
   const hasBankDetails = Boolean(bank.accountNumber);
 
-  const lines: Array<[string, string]> = [
-    ["Service", `${booking.serviceName}${booking.lengthLabel ? ` · ${booking.lengthLabel}` : ""}`],
-    ...(booking.addonNames.length > 0 ? [["Extras", booking.addonNames.join(", ")] as [string, string]] : []),
-    ["Date", dateLabel],
-    ["Time", timeLabel],
-  ];
+  const lines: Array<[string, string]> = multi
+    ? [
+        ...booking.items.map(
+          (item) =>
+            [
+              item.guestName ?? "You",
+              `${item.serviceName}${item.lengthLabel ? ` · ${item.lengthLabel}` : ""}${
+                item.addonNames.length ? ` + ${item.addonNames.join(", ")}` : ""
+              } (${item.startTime.slice(0, 5)})`,
+            ] as [string, string],
+        ),
+        ["Date", dateLabel],
+        ["Starts", timeLabel],
+      ]
+    : [
+        ["Service", `${booking.serviceName}${booking.lengthLabel ? ` · ${booking.lengthLabel}` : ""}`],
+        ...(booking.addonNames.length > 0 ? [["Extras", booking.addonNames.join(", ")] as [string, string]] : []),
+        ["Date", dateLabel],
+        ["Time", timeLabel],
+      ];
 
   return (
     <section className="py-12 sm:py-20">
@@ -89,9 +108,9 @@ export default async function BookingConfirmationPage({
           <div className="flex-1 p-6 sm:p-8">
             <Kicker>Appointment Card</Kicker>
             <dl className="mt-6 space-y-4">
-              {lines.map(([label, value]) => (
-                <div key={label} className="flex items-end gap-3">
-                  <dt className="w-16 shrink-0 pb-0.5 text-[10px] font-semibold uppercase tracking-[0.2em] text-ink-700">
+              {lines.map(([label, value], i) => (
+                <div key={`${label}-${i}`} className="flex items-end gap-3">
+                  <dt className="w-16 shrink-0 truncate pb-0.5 text-[10px] font-semibold uppercase tracking-[0.2em] text-ink-700">
                     {label}
                   </dt>
                   <dd className="min-w-0 flex-1 border-b border-ink-950/20 pb-0.5 font-script text-lg italic leading-tight text-wine-900">

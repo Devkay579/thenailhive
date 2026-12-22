@@ -2,7 +2,14 @@
 
 import { formatNaira } from "@/lib/mock-data";
 import { StepHeading, optionClass } from "./StepHeading";
-import { findNextService, findService, type BookableService, type WizardAction, type WizardState } from "./types";
+import {
+  findService,
+  itemOwnerLabel,
+  itemsNeedingLength,
+  type BookableService,
+  type WizardAction,
+  type WizardState,
+} from "./types";
 
 /** A fingertip with a nail whose free edge grows with the chosen length. */
 function LengthGlyph({ level, selected }: { level: number; selected: boolean }) {
@@ -74,14 +81,8 @@ export function LengthStep({
   state: WizardState;
   dispatch: (action: WizardAction) => void;
 }) {
-  const service = findService(services, state.serviceId);
-  const nextService = findNextService(services, state);
-
-  if (!service) return null;
-
-  // Removal has a single tier that's picked automatically, so when a new set
-  // follows it, only the new set's length needs choosing here.
-  const showPrimary = !nextService || service.prices.length > 1;
+  const items = itemsNeedingLength(services, state);
+  const multi = items.length > 1 || state.people.length > 1;
 
   return (
     <div>
@@ -89,27 +90,33 @@ export function LengthStep({
         n={2}
         title="Choose your"
         accent="length"
-        sub={nextService ? `${service.name}, then ${nextService.name}` : service.name}
+        sub={
+          multi
+            ? "Pick a length for each set."
+            : (findService(services, items[0]?.serviceId ?? null)?.name ?? undefined)
+        }
       />
-      {showPrimary ? (
-        <LengthGrid
-          service={service}
-          selectedId={state.servicePriceId}
-          onSelect={(id) => dispatch({ type: "SET_LENGTH", servicePriceId: id })}
-        />
-      ) : null}
-      {nextService ? (
-        <div className={showPrimary ? "mt-10" : undefined}>
-          {showPrimary ? (
-            <p className="font-display text-lg font-semibold text-ink-950">After removal: {nextService.name}</p>
-          ) : null}
-          <LengthGrid
-            service={nextService}
-            selectedId={state.nextServicePriceId}
-            onSelect={(id) => dispatch({ type: "SET_NEXT_LENGTH", nextServicePriceId: id })}
-          />
-        </div>
-      ) : null}
+      {items.map((item, index) => {
+        const service = findService(services, item.serviceId);
+        if (!service) return null;
+        return (
+          <section key={item.key} className={index > 0 ? "mt-12" : undefined}>
+            {multi ? (
+              <p className="-mb-4 mt-8 font-display text-lg font-semibold text-ink-950">
+                {service.name}
+                <span className="ml-2 font-sans text-xs font-semibold uppercase tracking-[0.18em] text-wine-700">
+                  {itemOwnerLabel(state, item)}
+                </span>
+              </p>
+            ) : null}
+            <LengthGrid
+              service={service}
+              selectedId={item.servicePriceId}
+              onSelect={(id) => dispatch({ type: "SET_LENGTH", itemKey: item.key, servicePriceId: id })}
+            />
+          </section>
+        );
+      })}
     </div>
   );
 }

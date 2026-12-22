@@ -60,9 +60,8 @@ export async function getCalendarEntries(
   const [{ data: bookings, error: bErr }, { data: blocks, error: blErr }] = await Promise.all([
     supabase
       .from("bookings")
-      .select(
-        "id, booking_date, start_time, end_time, status, deposit_paid_at, client_id, service_id, followup_service_price_id",
-      )
+      // "*" so guest_name is included once it exists, without breaking before.
+      .select("*")
       .gte("booking_date", start)
       .lte("booking_date", end)
       .not("status", "in", "(cancelled,no_show)")
@@ -112,7 +111,10 @@ export async function getCalendarEntries(
         date: b.booking_date,
         startTime: b.start_time.slice(0, 5),
         endTime: b.end_time.slice(0, 5),
-        clientName: clientMap.get(b.client_id) ?? "—",
+        // A guest in a multi-service visit shows by their own name.
+        clientName: b.guest_name
+          ? `${b.guest_name} (via ${clientMap.get(b.client_id) ?? "—"})`
+          : (clientMap.get(b.client_id) ?? "—"),
         serviceName: followupName ? `${serviceName} + ${followupName}` : serviceName,
         status: b.status,
         depositPaid: Boolean(b.deposit_paid_at),

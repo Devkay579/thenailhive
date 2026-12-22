@@ -386,3 +386,14 @@ alter table bookings drop constraint if exists bookings_no_overlap;
 create unique index if not exists bookings_unique_start
   on bookings (booking_date, start_time)
   where (status not in ('cancelled', 'no_show'));
+
+-- Multi-service bookings: one visit can hold several services, for the
+-- booker and/or people they bring along. Each service is still its own
+-- bookings row (so the calendar, lists and payments keep working), run
+-- back-to-back from the chosen start time. Rows booked together share a
+-- booking_group_id; guest_name is who that service is for (null = the
+-- booker themself). Single bookings leave both null.
+alter table bookings add column if not exists booking_group_id uuid;
+alter table bookings add column if not exists guest_name text;
+create index if not exists bookings_group_idx on bookings (booking_group_id)
+  where booking_group_id is not null;

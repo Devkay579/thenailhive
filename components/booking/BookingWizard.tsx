@@ -20,7 +20,8 @@ import {
   STEP_LABELS,
   canAdvance,
   initialStateForService,
-  startStepForService,
+  isStepNeeded,
+  serviceStepProblem,
   wizardReducer,
   type BookableAddon,
   type BookableService,
@@ -46,11 +47,12 @@ export function BookingWizard({
   const [look, setLook] = useState(initialLook);
   const searchParams = useSearchParams();
   // "Book" links on the services/gallery pages pass ?service=<slug>, so start
-  // with that service already chosen.
+  // with that service already ticked. The client still lands on the service
+  // step, so they can tick more (toes too) or add other people.
   const [state, dispatch] = useReducer(wizardReducer, searchParams.get("service"), (slug) =>
     initialStateForService(services, slug),
   );
-  const [startStep] = useState(() => startStepForService(services, state));
+  const startStep: Step = "service";
   const [draftId] = useState(() => crypto.randomUUID());
 
   // Swap ?service=…/?look=… for the step URL so browser Back from here returns
@@ -75,9 +77,17 @@ export function BookingWizard({
     window.history.pushState(null, "", `/book?step=${STEPS[clamped]}`);
   }
 
+  // Next/previous step, skipping any with nothing to ask (see isStepNeeded).
+  function neighbour(direction: 1 | -1) {
+    let i = stepIndex + direction;
+    while (i > 0 && i < STEPS.length - 1 && !isStepNeeded(STEPS[i], state, services)) i += direction;
+    return i;
+  }
+
   const isLast = stepIndex === STEPS.length - 1;
   const canGoNext = canAdvance(step, state, services);
   const { subtotal } = computeTotals(services, addons, state, depositPercent);
+  const problem = step === "service" ? serviceStepProblem(state) : null;
 
   return (
     <div className="grid gap-10 lg:grid-cols-[1fr_22rem] lg:gap-14">
@@ -98,8 +108,8 @@ export function BookingWizard({
           >
             {step === "service" && <ServiceStep services={services} state={state} dispatch={dispatch} />}
             {step === "length" && <LengthStep services={services} state={state} dispatch={dispatch} />}
-            {step === "extras" && <ExtrasStep addons={addons} state={state} dispatch={dispatch} />}
-            {step === "schedule" && <ScheduleStep state={state} dispatch={dispatch} />}
+            {step === "extras" && <ExtrasStep services={services} addons={addons} state={state} dispatch={dispatch} />}
+            {step === "schedule" && <ScheduleStep services={services} state={state} dispatch={dispatch} />}
             {step === "details" && (
               <DetailsStep state={state} dispatch={dispatch} draftId={draftId} policyText={policyText} />
             )}
@@ -116,12 +126,16 @@ export function BookingWizard({
           </motion.div>
         </AnimatePresence>
 
+        {problem && (state.items.length > 0 || state.people.length > 1) ? (
+          <p className="mt-6 text-sm font-medium text-wine-700">{problem}</p>
+        ) : null}
+
         {/* Step controls: a sticky bar on phones, inline on larger screens. */}
         <div className="sticky bottom-0 z-20 -mx-4 mt-10 border-t border-ink-950/10 bg-cream-50 px-4 pb-[calc(env(safe-area-inset-bottom,0px)+0.75rem)] pt-3 sm:static sm:mx-0 sm:bg-transparent sm:px-0 sm:pb-0 sm:pt-6">
           <div className="flex items-center justify-between gap-4">
             <button
               type="button"
-              onClick={() => goToStep(stepIndex - 1)}
+              onClick={() => goToStep(neighbour(-1))}
               disabled={stepIndex === 0}
               className="group flex items-center gap-2 text-sm font-semibold text-ink-700 transition-colors hover:text-wine-900 disabled:invisible"
             >
@@ -137,8 +151,8 @@ export function BookingWizard({
             ) : null}
 
             {!isLast ? (
-              <Button type="button" onClick={() => goToStep(stepIndex + 1)} disabled={!canGoNext}>
-                {step === "extras" && state.addonIds.length === 0 ? "Skip" : "Continue"}
+              <Button type="button" onClick={() => goToStep(neighbour(1))} disabled={!canGoNext}>
+                {step === "extras" && state.items.every((i) => i.addonIds.length === 0) ? "Skip" : "Continue"}
                 <span aria-hidden="true">&rarr;</span>
               </Button>
             ) : (

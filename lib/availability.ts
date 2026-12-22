@@ -66,16 +66,21 @@ export function computeAvailableSlots({
   durationMinutes,
   slotIntervalMinutes = 30,
   minStartMinutes,
+  requireFit = false,
 }: {
   businessHours: BusinessHoursInput;
   blockedIntervals: TimeInterval[];
   /** Start/end times ("HH:MM:SS") of the day's active bookings. */
   bookedIntervals: TimeInterval[];
-  /** Only used to label each slot's end time; it never removes a slot. */
+  /** Labels each slot's end time. Only removes slots when `requireFit` is set. */
   durationMinutes: number;
   slotIntervalMinutes?: number;
   /** If set (e.g. "now" for a same-day request), no slot starts before this. */
   minStartMinutes?: number;
+  /** Multi-service visits: the whole back-to-back run must be clear of other
+   * bookings and blocks, so only start times where it all fits are offered.
+   * (Running past closing is still allowed -- that's the admin's call.) */
+  requireFit?: boolean;
 }): Slot[] {
   if (businessHours.is_closed || !businessHours.open_time || !businessHours.close_time) {
     return [];
@@ -109,7 +114,12 @@ export function computeAvailableSlots({
     // bookings made at off-grid times like 14:15.
     const isBlocked = blocked.some((b) => overlaps(start, cellEnd, b.start, b.end));
     const isBooked = booked.some((b) => overlaps(start, cellEnd, b.start, b.end));
-    if (!isBlocked && !isBooked) {
+    const runEnd = start + Math.max(durationMinutes, slotIntervalMinutes);
+    const fits =
+      !requireFit ||
+      (!blocked.some((b) => overlaps(start, runEnd, b.start, b.end)) &&
+        !booked.some((b) => overlaps(start, runEnd, b.start, b.end)));
+    if (!isBlocked && !isBooked && fits) {
       slots.push({ start: toTimeString(start), end: toTimeString(start + durationMinutes) });
     }
   }
@@ -123,6 +133,16 @@ export function isTimeInsideBooking(time: string, bookings: TimeInterval[]) {
   return bookings.some((b) => {
     const start = toMinutes(b.start);
     return t >= start && t < Math.max(toMinutes(b.end), start + 1);
+  });
+}
+
+/** True if [start, end) overlaps any of the given bookings. */
+export function rangeOverlapsBooking(start: string, end: string, bookings: TimeInterval[]) {
+  const s = toMinutes(start);
+  const e = toMinutes(end);
+  return bookings.some((b) => {
+    const bs = toMinutes(b.start);
+    return overlaps(s, e, bs, Math.max(toMinutes(b.end), bs + 1));
   });
 }
 

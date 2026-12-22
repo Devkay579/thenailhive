@@ -18,13 +18,35 @@ function revalidateBooking(bookingId?: string) {
   revalidatePath("/admin/calendar");
 }
 
+/** Every booking in the same multi-service visit as `bookingId` (just itself
+ * for a single booking). select("*") keeps this working before the group
+ * column exists. */
+async function visitBookingIds(supabase: AdminClient, bookingId: string): Promise<string[]> {
+  const { data: booking } = await supabase.from("bookings").select("*").eq("id", bookingId).single();
+  const groupId = (booking as { booking_group_id?: string | null } | null)?.booking_group_id;
+  if (!groupId) return [bookingId];
+  const { data: group } = await supabase
+    .from("bookings")
+    .select("id, status")
+    .eq("booking_group_id", groupId)
+    .not("status", "in", "(cancelled,no_show)");
+  const ids = (group ?? []).map((b) => b.id);
+  return ids.includes(bookingId) ? ids : [bookingId, ...ids];
+}
+
 export async function updateBookingStatus(
   bookingId: string,
   status: BookingStatus,
 ): Promise<ActionResult> {
   const supabase = createAdminClient();
 
-  const { error } = await supabase.from("bookings").update({ status }).eq("id", bookingId);
+  // One deposit covers a whole multi-service visit, so taking it (or
+  // confirming) moves every service in the visit along together. Cancel,
+  // complete and no-show stay per service (one guest may not turn up).
+  const groupWide = status === "confirmed" || status === "deposit_paid";
+  const ids = groupWide ? await visitBookingIds(supabase, bookingId) : [bookingId];
+
+  const { error } = await supabase.from("bookings").update({ status }).in("id", ids);
   if (error) return { ok: false, message: "Could not update the booking." };
 
   // Confirming means the deposit came in -- stamp it if it wasn't recorded
@@ -33,7 +55,7 @@ export async function updateBookingStatus(
     await supabase
       .from("bookings")
       .update({ deposit_paid_at: new Date().toISOString() })
-      .eq("id", bookingId)
+      .in("id", ids)
       .is("deposit_paid_at", null);
   }
 
@@ -46,7 +68,7 @@ export async function updateBookingStatus(
     if (adminEmail.status === "rejected") console.error("Failed to send booking-confirmed admin email", adminEmail.reason);
   }
 
-  revalidateBooking(bookingId);
+  ids.forEach((id) => revalidateBooking(id));
   return { ok: true };
 }
 
@@ -384,31 +406,33 @@ export async function recordDeposit(bookingId: string, formData: FormData): Prom
   const { data: booking } = await supabase.from("bookings").select("status").eq("id", bookingId).single();
   if (!booking) return { ok: false, message: "Booking not found." };
 
-  const { error } = await supabase
-    .from("bookings")
-    .update({
-      deposit_paid_at: new Date(`${parsed.data.paidAt}:00+01:00`).toISOString(),
-      payment_method: parsed.data.method,
-      payment_reference: parsed.data.reference || null,
-      // Recording the money moves a waiting booking along; anything further
-      // along (confirmed, completed...) keeps its status.
-      ...(booking.status === "pending_payment" ? { status: "deposit_paid" } : {}),
-    })
-    .eq("id", bookingId);
-  if (error) return { ok: false, message: "Could not save the payment." };
+  // The deposit is paid once for the whole visit.
+  const ids = await visitBookingIds(supabase, bookingId);
+  const payment = {
+    deposit_paid_at: new Date(`${parsed.data.paidAt}:00+01:00`).toISOString(),
+    payment_method: parsed.data.method,
+    payment_reference: parsed.data.reference || null,
+  };
 
-  revalidateBooking(bookingId);
+  const { error } = await supabase.from("bookings").update(payment).in("id", ids);
+  if (error) return { ok: false, message: "Could not save the payment." };
+  // Recording the money moves waiting bookings along; anything further
+  // along (confirmed, completed...) keeps its status.
+  await supabase.from("bookings").update({ status: "deposit_paid" }).in("id", ids).eq("status", "pending_payment");
+
+  ids.forEach((id) => revalidateBooking(id));
   return { ok: true };
 }
 
 export async function clearDeposit(bookingId: string): Promise<ActionResult> {
   const supabase = createAdminClient();
+  const ids = await visitBookingIds(supabase, bookingId);
   const { error } = await supabase
     .from("bookings")
     .update({ deposit_paid_at: null, payment_method: null, payment_reference: null })
-    .eq("id", bookingId);
+    .in("id", ids);
   if (error) return { ok: false, message: "Could not clear the payment." };
 
-  revalidateBooking(bookingId);
+  ids.forEach((id) => revalidateBooking(id));
   return { ok: true };
 }

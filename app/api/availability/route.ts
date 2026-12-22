@@ -5,9 +5,15 @@ import { computeAvailableSlots, nowInLagos, todayInLagos, type TimeInterval } fr
 
 const querySchema = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  servicePriceId: z.string().uuid(),
+  // Every service tier in the visit, in order (repeats allowed: two people
+  // having the same set). Sent by the booking wizard.
+  priceIds: z.array(z.string().uuid()).min(1).max(12).optional(),
+  // Single-service form (admin booking form).
+  servicePriceId: z.string().uuid().optional(),
   // Removal bookings: the set done straight after removal, in the same slot.
   nextServicePriceId: z.string().uuid().optional(),
+  // "1" = only offer start times where the whole visit fits.
+  fit: z.literal("1").optional(),
 });
 
 // Minimum lead time for a same-day booking.
@@ -16,15 +22,19 @@ const SAME_DAY_LEAD_MINUTES = 60;
 export async function GET(request: NextRequest) {
   const parsed = querySchema.safeParse({
     date: request.nextUrl.searchParams.get("date"),
-    servicePriceId: request.nextUrl.searchParams.get("servicePriceId"),
+    priceIds: request.nextUrl.searchParams.get("priceIds")?.split(",").filter(Boolean),
+    servicePriceId: request.nextUrl.searchParams.get("servicePriceId") ?? undefined,
     nextServicePriceId: request.nextUrl.searchParams.get("nextServicePriceId") ?? undefined,
+    fit: request.nextUrl.searchParams.get("fit") ?? undefined,
   });
 
-  if (!parsed.success) {
-    return NextResponse.json({ error: "Invalid date or servicePriceId" }, { status: 400 });
+  if (!parsed.success || (!parsed.data.priceIds && !parsed.data.servicePriceId)) {
+    return NextResponse.json({ error: "Invalid date or service" }, { status: 400 });
   }
 
-  const { date, servicePriceId, nextServicePriceId } = parsed.data;
+  const { date, servicePriceId, nextServicePriceId, fit } = parsed.data;
+  const priceIds =
+    parsed.data.priceIds ?? [servicePriceId!, ...(nextServicePriceId ? [nextServicePriceId] : [])];
 
   if (date < todayInLagos()) {
     return NextResponse.json({ slots: [] });
@@ -32,18 +42,20 @@ export async function GET(request: NextRequest) {
 
   const supabase = createAdminClient();
 
-  const priceIds = nextServicePriceId ? [servicePriceId, nextServicePriceId] : [servicePriceId];
+  const uniqueIds = Array.from(new Set(priceIds));
   const { data: servicePrices, error: servicePriceError } = await supabase
     .from("service_prices")
-    .select("duration_minutes")
-    .in("id", priceIds)
+    .select("id, duration_minutes")
+    .in("id", uniqueIds)
     .eq("active", true);
 
-  if (servicePriceError || !servicePrices || servicePrices.length !== new Set(priceIds).size) {
+  if (servicePriceError || !servicePrices || servicePrices.length !== uniqueIds.length) {
     return NextResponse.json({ error: "Unknown service option" }, { status: 404 });
   }
 
-  const durationMinutes = servicePrices.reduce((sum, p) => sum + p.duration_minutes, 0);
+  // Sum per listed tier, so the same set booked for two people counts twice.
+  const durationById = new Map(servicePrices.map((p) => [p.id, p.duration_minutes]));
+  const durationMinutes = priceIds.reduce((sum, id) => sum + (durationById.get(id) ?? 0), 0);
 
   const weekday = new Date(`${date}T12:00:00Z`).getUTCDay();
 
@@ -90,6 +102,7 @@ export async function GET(request: NextRequest) {
     bookedIntervals,
     durationMinutes,
     minStartMinutes,
+    requireFit: fit === "1",
   });
 
   return NextResponse.json({ slots });

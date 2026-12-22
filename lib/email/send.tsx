@@ -6,7 +6,7 @@ import { render, toPlainText } from "@react-email/render";
 // SMTP below instead. Flip back to this once a domain is verified in Resend.
 // import { getResendClient, FROM_EMAIL } from "./resend";
 import { getGmailTransporter, FROM_EMAIL } from "./gmail";
-import { getBookingById } from "@/lib/data/booking";
+import { describeItems, getBookingById } from "@/lib/data/booking";
 import { getBusinessInfo } from "@/lib/data/settings";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { tomorrowInLagos } from "@/lib/availability";
@@ -61,6 +61,11 @@ async function buildBookingProps(bookingId: string) {
       serviceName: booking.serviceName,
       lengthLabel: booking.lengthLabel,
       addonNames: booking.addonNames,
+      serviceRows: (booking.items.length > 1 || booking.items[0]?.guestName) ? booking.items.map((item) => ({
+        label: `${item.guestName ?? (booking.items.length > 1 ? booking.clientName || "You" : "Service")} · ${formatTimeLabel(item.startTime)}`,
+        // Same text as describeItems, minus the "Name: " prefix the label already carries.
+        value: describeItems([{ ...item, guestName: null }])[0],
+      })) : undefined,
       dateLabel: formatDateLabel(booking.bookingDate),
       timeLabel: formatTimeLabel(booking.startTime),
       subtotalNgn: booking.subtotalNgn,
@@ -208,13 +213,24 @@ export async function sendTomorrowReminders() {
   const supabase = createAdminClient();
   const date = tomorrowInLagos();
 
-  const { data: bookings, error } = await supabase
+  // select("*") so this works before the booking_group_id column exists.
+  const { data: rows, error } = await supabase
     .from("bookings")
-    .select("id")
+    .select("*")
     .eq("booking_date", date)
-    .in("status", ["deposit_paid", "confirmed"]);
+    .in("status", ["deposit_paid", "confirmed"])
+    .order("start_time");
 
   if (error) throw error;
+
+  // A multi-service visit gets one reminder (covering every service), not one per service.
+  const seenGroups = new Set<string>();
+  const bookings = (rows ?? []).filter((b: { booking_group_id?: string | null }) => {
+    if (!b.booking_group_id) return true;
+    if (seenGroups.has(b.booking_group_id)) return false;
+    seenGroups.add(b.booking_group_id);
+    return true;
+  }) as Array<{ id: string }>;
 
   const results = await Promise.all(
     (bookings ?? []).map(async (b) => ({ bookingId: b.id, result: await sendBookingReminderEmail(b.id) })),

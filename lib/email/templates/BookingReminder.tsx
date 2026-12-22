@@ -1,6 +1,6 @@
 import { Section, Text } from "@react-email/components";
 import { formatNaira } from "@/lib/mock-data";
-import { DetailRow, EmailLayout, emailMutedStyle, emailTextStyle } from "./EmailLayout";
+import { DetailRow, EmailLayout, ServiceRows, emailMutedStyle, emailTextStyle } from "./EmailLayout";
 import type { BookingEmailProps } from "./types";
 
 export function BookingReminderEmail(props: BookingEmailProps) {
@@ -15,7 +15,7 @@ export function BookingReminderEmail(props: BookingEmailProps) {
       </Text>
 
       <Section style={{ margin: "16px 0" }}>
-        <DetailRow label="Service" value={`${props.serviceName}${props.lengthLabel ? ` · ${props.lengthLabel}` : ""}`} />
+        <ServiceRows {...props} showExtras={false} />
         <DetailRow label="Date & time" value={`${props.dateLabel} at ${props.timeLabel}`} accent />
         <DetailRow label="Balance due at appointment" value={formatNaira(props.balanceNgn)} />
       </Section>
